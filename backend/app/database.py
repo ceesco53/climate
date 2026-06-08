@@ -67,6 +67,12 @@ async def set_config(key: str, value: str) -> None:
         await db.commit()
 
 
+async def delete_config(key: str) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("DELETE FROM config WHERE key = ?", (key,))
+        await db.commit()
+
+
 async def insert_reading(reading: dict) -> None:
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute(

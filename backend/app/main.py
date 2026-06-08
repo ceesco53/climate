@@ -78,6 +78,7 @@ class ConfigPayload(BaseModel):
     govee_api_key: str | None = None
     govee_device_labels: str | None = None    # JSON: {"device_id": "label"}
     govee_selected_devices: str | None = None # JSON: ["device_id", ...]
+    discord_webhook_url: str | None = None
 
 
 @app.get("/api/config/status")

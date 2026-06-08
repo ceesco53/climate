@@ -31,6 +31,7 @@ export interface ConfigStatus {
   downstairs_device_id: boolean
   govee_api_key: boolean
   govee_device_labels: boolean
+  discord_webhook_url: boolean
 }
 
 export interface AuthStatus {
@@ -76,6 +77,7 @@ export interface ConfigPayload {
   govee_api_key?: string
   govee_device_labels?: string    // JSON string
   govee_selected_devices?: string // JSON string
+  discord_webhook_url?: string
 }
 
 export type RangeHours = 1 | 6 | 24 | 168 | 720

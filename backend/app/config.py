@@ -6,7 +6,7 @@ The only env vars the app reads are non-sensitive deployment parameters:
 import os
 import time
 
-from .database import get_config as _db_get, set_config as _db_set
+from .database import get_config as _db_get, set_config as _db_set, delete_config as _db_delete
 
 _cache: dict[str, tuple[str, float]] = {}
 _TTL = 60.0
@@ -28,6 +28,7 @@ CREDENTIAL_KEYS = [
     "govee_api_key",
     "govee_device_labels",    # JSON: {"device_id": "location label"}
     "govee_selected_devices", # JSON: ["device_id", ...]
+    "discord_webhook_url",
 ]
 
 
@@ -55,6 +56,13 @@ async def set(key: str, value: str) -> None:
     if key not in CREDENTIAL_KEYS:
         raise ValueError(f"Unknown config key: {key!r}")
     await _db_set(key, value)
+    _cache.pop(key, None)
+
+
+async def delete(key: str) -> None:
+    if key not in CREDENTIAL_KEYS:
+        raise ValueError(f"Unknown config key: {key!r}")
+    await _db_delete(key)
     _cache.pop(key, None)
 
 

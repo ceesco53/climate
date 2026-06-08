@@ -80,6 +80,12 @@ export function SettingsModal({ onClose, onConfigSaved }: Props) {
   const [deviceError, setDeviceError] = useState<string | null>(null)
   const [deviceSaved, setDeviceSaved] = useState(false)
 
+  // Discord form
+  const [discordUrl, setDiscordUrl] = useState('')
+  const [discordSaving, setDiscordSaving] = useState(false)
+  const [discordError, setDiscordError] = useState<string | null>(null)
+  const [discordSaved, setDiscordSaved] = useState(false)
+
   // Govee form
   const [goveeKey, setGoveeKey] = useState('')
   const [goveeKeySaving, setGoveeKeySaving] = useState(false)
@@ -211,6 +217,22 @@ export function SettingsModal({ onClose, onConfigSaved }: Props) {
       setGoveeLabelError(e instanceof Error ? e.message : 'Save failed')
     } finally {
       setGoveeLabelSaving(false)
+    }
+  }
+
+  const handleDiscordSave = async () => {
+    setDiscordSaving(true)
+    setDiscordError(null)
+    setDiscordSaved(false)
+    try {
+      await saveConfig({ discord_webhook_url: discordUrl.trim() })
+      setDiscordSaved(true)
+      setDiscordUrl('')
+      await reload()
+    } catch (e) {
+      setDiscordError(e instanceof Error ? e.message : 'Save failed')
+    } finally {
+      setDiscordSaving(false)
     }
   }
 
@@ -370,7 +392,34 @@ export function SettingsModal({ onClose, onConfigSaved }: Props) {
             )}
           </section>
 
-          {/* ── Section 4: Govee Hygrometers ──────────────────────────── */}
+          {/* ── Section 4: Notifications ─────────────────────────────── */}
+          <section className="space-y-3">
+            <div className="flex items-center gap-2">
+              <h3 className="text-sm font-semibold text-slate-300">Notifications</h3>
+              {configStatus && <StatusDot on={configStatus.discord_webhook_url} />}
+            </div>
+            <p className="text-xs text-slate-500">
+              Paste a Discord webhook URL to get a message when Google Nest re-authorization is required.
+            </p>
+            <Field
+              label="Discord Webhook URL"
+              value={discordUrl}
+              onChange={setDiscordUrl}
+              type="password"
+              placeholder={configStatus?.discord_webhook_url ? '(already set — enter to replace)' : 'https://discord.com/api/webhooks/…'}
+            />
+            {discordError && <p className="text-xs text-red-400">{discordError}</p>}
+            {discordSaved && <p className="text-xs text-emerald-400">Saved.</p>}
+            <button
+              onClick={handleDiscordSave}
+              disabled={discordSaving || !discordUrl.trim()}
+              className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-sm font-medium rounded transition-colors"
+            >
+              {discordSaving ? 'Saving…' : 'Save webhook'}
+            </button>
+          </section>
+
+          {/* ── Section 5: Govee Hygrometers ──────────────────────────── */}
           <section className="space-y-3">
             <div className="flex items-center gap-2">
               <h3 className="text-sm font-semibold text-slate-300">Govee Hygrometers</h3>

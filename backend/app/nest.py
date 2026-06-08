@@ -6,6 +6,7 @@ from urllib.parse import urlencode
 import httpx
 
 from . import config
+from .notifications import send_discord
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +66,14 @@ async def _get_access_token() -> str:
                 "grant_type": "refresh_token",
             },
         )
+        if resp.status_code == 400:
+            # invalid_grant — token was revoked or expired; clear it so the
+            # dashboard redirects to re-auth instead of silently failing.
+            await config.delete("google_refresh_token")
+            await send_discord(
+                "⚠️ **Climate Dashboard** — Google Nest OAuth token expired or was revoked.\n"
+                "Open the dashboard → Settings → Re-authorize Google Nest to restore data collection."
+            )
         resp.raise_for_status()
         return resp.json()["access_token"]
 

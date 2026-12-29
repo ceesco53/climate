@@ -237,6 +237,18 @@ async def post_house_mode(payload: HouseModePayload):
     return await _control(lambda: set_house_mode(payload.mode, setpoints=setpoints))
 
 
+class AutoCorrectPayload(BaseModel):
+    enabled: bool
+
+
+@app.post("/api/house/auto-correct")
+async def post_auto_correct(payload: AutoCorrectPayload):
+    # Under the lock, so a correction can't start after "off" has been confirmed.
+    async with _control_lock:
+        await modesync.set_auto_correct(payload.enabled)
+    return {"ok": True, "auto_correct": payload.enabled}
+
+
 @app.get("/api/house/status")
 async def house_status():
     """Whether the floors' modes conflict, and what would resolve it."""

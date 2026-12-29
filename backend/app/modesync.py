@@ -135,6 +135,17 @@ async def recorded_setpoints(readings: list[dict], mode: str) -> dict[str, float
     return found
 
 
+async def auto_correct_enabled() -> bool:
+    return not await config.is_set("mode_sync_disabled")
+
+
+async def set_auto_correct(enabled: bool) -> None:
+    if enabled:
+        await config.delete("mode_sync_disabled")
+    else:
+        await config.set("mode_sync_disabled", "1")
+
+
 async def _last_fix() -> dict | None:
     raw = await config.get("mode_sync_last_fix")
     return json.loads(raw) if raw else None
@@ -157,6 +168,11 @@ async def _limit(decision: Decision, readings: list[dict]) -> Decision:
     if decision.kind != "fix":
         return decision
     mode = decision.options[0]
+    if not await auto_correct_enabled():
+        return Decision(
+            "alert", f"{decision.message} Automatic correction is off. Set both to {NAMES[mode]}?",
+            decision.options, decision.key + ":off",
+        )
     last = await _last_fix()
     if last and datetime.now(timezone.utc) - datetime.fromisoformat(last["at"]) < MIN_FIX_INTERVAL:
         return Decision(
@@ -182,7 +198,7 @@ async def status(readings: list[dict]) -> dict:
     last = await _last_fix()
     if last and datetime.now(timezone.utc) - datetime.fromisoformat(last["at"]) > timedelta(hours=24):
         last = None
-    return {**asdict(decision), "last_fix": last}
+    return {**asdict(decision), "last_fix": last, "auto_correct": await auto_correct_enabled()}
 
 
 async def enforce(readings: list[dict]) -> bool:

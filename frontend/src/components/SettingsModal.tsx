@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
 import { format, parseISO } from 'date-fns'
 import {
-  discoverGoveeDevices, errorText, fetchAuthStatus, fetchConfigStatus, fetchDevices, saveConfig, sendTestNotification,
+  discoverGoveeDevices, errorText, fetchAuthStatus, fetchConfigStatus, fetchDevices, fetchHouseStatus, saveConfig,
+  sendTestNotification, setAutoCorrect,
 } from '../api'
 import type { ConfigStatus, GoveeDiscoverDevice, Reading } from '../types'
 
@@ -85,6 +86,11 @@ export function SettingsModal({ onClose, onConfigSaved }: Props) {
 
   const [tokenExpiresAt, setTokenExpiresAt] = useState<string | null>(null)
 
+  // Automatic mode correction; null until loaded
+  const [autoCorrect, setAutoCorrectState] = useState<boolean | null>(null)
+  const [autoSaving, setAutoSaving] = useState(false)
+  const [autoError, setAutoError] = useState<string | null>(null)
+
   // Kestrel form
   const [kestrelUrl, setKestrelUrl] = useState('')
   const [kestrelBusy, setKestrelBusy] = useState(false)
@@ -115,6 +121,7 @@ export function SettingsModal({ onClose, onConfigSaved }: Props) {
   const reload = async () => {
     const status = await fetchConfigStatus()
     setConfigStatus(status)
+    fetchHouseStatus().then((h) => setAutoCorrectState(h.auto_correct)).catch(() => setAutoError('Could not load this setting.'))
     fetchAuthStatus().then((a) => setTokenExpiresAt(a.token_expires_at ?? null)).catch(() => {})
     try {
       const res = await fetchDevices()
@@ -229,6 +236,21 @@ export function SettingsModal({ onClose, onConfigSaved }: Props) {
       setGoveeLabelError(e instanceof Error ? e.message : 'Save failed')
     } finally {
       setGoveeLabelSaving(false)
+    }
+  }
+
+  const handleAutoCorrect = async () => {
+    const next = !autoCorrect
+    setAutoSaving(true)
+    setAutoError(null)
+    try {
+      await setAutoCorrect(next)
+      setAutoCorrectState(next)
+      onConfigSaved()
+    } catch (e) {
+      setAutoError(errorText(e, 'The setting could not be saved.'))
+    } finally {
+      setAutoSaving(false)
     }
   }
 
@@ -424,6 +446,31 @@ export function SettingsModal({ onClose, onConfigSaved }: Props) {
                 </button>
               </>
             )}
+          </section>
+
+          {/* ── Automatic mode correction ─────────────────────────────── */}
+          <section className="space-y-2">
+            <div className="flex items-center justify-between gap-4">
+              <h3 id="auto-correct-label" className="text-sm font-semibold text-slate-300">Automatic mode correction</h3>
+              <button
+                role="switch"
+                aria-checked={autoCorrect === true}
+                aria-labelledby="auto-correct-label"
+                onClick={handleAutoCorrect}
+                disabled={autoCorrect === null || autoSaving}
+                className="flex items-center gap-2 min-h-[44px] disabled:opacity-50"
+              >
+                <span className="text-sm text-slate-300">{autoCorrect === null ? '—' : autoCorrect ? 'On' : 'Off'}</span>
+                <span className={clsx('w-12 h-7 rounded-full p-1 transition-colors', autoCorrect ? 'bg-emerald-600' : 'bg-slate-600')}>
+                  <span className={clsx('block w-5 h-5 rounded-full bg-white transition-transform', autoCorrect && 'translate-x-5')} />
+                </span>
+              </button>
+            </div>
+            <p className="text-xs text-slate-400">
+              Changes a floor's mode when the two could work against each other. When off, you still see the
+              conflict and can fix it with one tap.
+            </p>
+            {autoError && <p className="text-xs text-red-400" role="alert">{autoError}</p>}
           </section>
 
           {/* ── Section 4: Notifications ─────────────────────────────── */}

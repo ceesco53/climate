@@ -137,6 +137,8 @@ After each poll the app compares the two floors' modes:
 
 A floor that is switched gets the last temperature it used in that mode. The app only alerts when it can't tell which floor changed first, a thermostat is offline, no earlier temperature is on record, or it already corrected a mode in the last 30 minutes.
 
+Turn this off under **Settings → Automatic mode correction**. Conflicts are still shown, with a one-tap fix, but nothing changes on its own.
+
 ---
 
 ## Deploying updates

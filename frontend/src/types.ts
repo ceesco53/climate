@@ -23,6 +23,7 @@ export interface HouseStatus {
   message: string
   options: HouseMode[]
   last_fix: { at: string; message: string } | null
+  auto_correct: boolean
 }
 
 export interface DevicesResponse {

@@ -45,6 +45,10 @@ export async function fetchHouseStatus(): Promise<HouseStatus> {
   return data
 }
 
+export async function setAutoCorrect(enabled: boolean): Promise<void> {
+  await axios.post('/api/house/auto-correct', { enabled })
+}
+
 /** The server's explanation when it gave one, otherwise a fallback. */
 export function errorText(e: unknown, fallback: string): string {
   const detail = axios.isAxiosError(e) ? e.response?.data?.detail : null

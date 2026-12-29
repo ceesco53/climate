@@ -14,9 +14,6 @@ logger = logging.getLogger(__name__)
 _SDM_BASE = "https://smartdevicemanagement.googleapis.com/v1/enterprises"
 HOUSE_LOCATIONS = ("upstairs", "downstairs")
 
-# Google expires refresh tokens after 7 days while the OAuth consent screen is in
-# "Testing". Used only when Google does not state the lifetime itself.
-ASSUMED_TOKEN_LIFE = timedelta(days=7)
 EXPIRY_WARNING = timedelta(hours=24)
 
 
@@ -72,15 +69,13 @@ async def exchange_code(code: str) -> None:
 
 
 async def _record_token_expiry(tokens: dict, is_new: bool = False) -> None:
-    now = datetime.now(timezone.utc)
+    """Google states the lifetime when there is one: 7 days while the consent screen is in
+    "Testing", and nothing once it is "In production"."""
     seconds = tokens.get("refresh_token_expires_in")
     if seconds:
-        await config.set("google_token_expires_at", (now + timedelta(seconds=int(seconds))).isoformat())
-        await config.set("google_token_expiry_reported", "1")
+        await config.set("google_token_expires_at", (datetime.now(timezone.utc) + timedelta(seconds=int(seconds))).isoformat())
     elif is_new or not await config.is_set("google_token_expires_at"):
-        # A token saved before this was tracked counts from now, the first time it is seen.
-        await config.set("google_token_expires_at", (now + ASSUMED_TOKEN_LIFE).isoformat())
-        await config.delete("google_token_expiry_reported")
+        await config.set("google_token_expires_at", "never")
 
 
 async def token_expires_at() -> str | None:
@@ -94,10 +89,6 @@ async def check_token_expiry() -> None:
     if not value:
         return
     remaining = datetime.fromisoformat(value) - datetime.now(timezone.utc)
-    if remaining <= -EXPIRY_WARNING and not await config.is_set("google_token_expiry_reported"):
-        # Still working well past 7 days, so this project's tokens are not limited to 7.
-        await config.set("google_token_expires_at", "never")
-        return
     if remaining > EXPIRY_WARNING or await config.is_set("google_token_expiry_alerted"):
         return
     hours = max(0, round(remaining.total_seconds() / 3600))

@@ -34,8 +34,7 @@ CREDENTIAL_KEYS = [
 
 # Written by the app itself; not settable through the API or listed in status().
 INTERNAL_KEYS = [
-    "google_token_expires_at",       # ISO time, or "never"
-    "google_token_expiry_reported",  # "1" when Google gave the lifetime, unset when assumed
+    "google_token_expires_at",       # ISO time, or "never" when Google gives no limit
     "google_token_expiry_alerted",   # "1" once the warning for this token was delivered
     "mode_sync_disabled",            # "1" when automatic correction is switched off
     "mode_sync_last_fix",            # JSON: {"at", "message"} of the last automatic correction

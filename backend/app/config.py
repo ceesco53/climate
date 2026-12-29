@@ -37,6 +37,8 @@ INTERNAL_KEYS = [
     "google_token_expires_at",       # ISO time, or "never"
     "google_token_expiry_reported",  # "1" when Google gave the lifetime, unset when assumed
     "google_token_expiry_alerted",   # "1" once the warning for this token was delivered
+    "mode_sync_last_fix",            # JSON: {"at", "message"} of the last automatic correction
+    "mode_sync_announced",           # the mode mismatch already announced
 ]
 
 

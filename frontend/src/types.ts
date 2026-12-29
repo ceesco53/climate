@@ -18,6 +18,13 @@ export interface Reading {
 
 export type HouseMode = 'HEAT' | 'COOL' | 'OFF'
 
+export interface HouseStatus {
+  kind: 'ok' | 'fix' | 'suggest' | 'alert'
+  message: string
+  options: HouseMode[]
+  last_fix: { at: string; message: string } | null
+}
+
 export interface DevicesResponse {
   devices: Reading[]
   timestamp: string

@@ -2,7 +2,7 @@ import axios from 'axios'
 import type {
   AuthStatus, ConfigPayload, ConfigStatus,
   DevicesResponse, HistoryResponse,
-  HouseMode,
+  HouseMode, HouseStatus,
   GoveeDevicesResponse, GoveeHistoryResponse, GoveeDiscoverDevice,
 } from './types'
 
@@ -38,6 +38,11 @@ export async function setSetpoint(
 
 export async function setHouseMode(mode: HouseMode): Promise<void> {
   await axios.post('/api/house/mode', { mode })
+}
+
+export async function fetchHouseStatus(): Promise<HouseStatus> {
+  const { data } = await axios.get<HouseStatus>('/api/house/status')
+  return data
 }
 
 /** The server's explanation when it gave one, otherwise a fallback. */

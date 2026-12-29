@@ -123,6 +123,22 @@ While the Google OAuth consent screen is in **Testing**, Google expires the sign
 
 ---
 
+## Automatic mode correction
+
+After each poll the app compares the two floors' modes:
+
+| Floors | What happens |
+|---|---|
+| Heat and Cool | The one changed last wins; the other is switched to match |
+| Heat and Heat·Cool, or Cool and Heat·Cool | Both are set to Heat, or both to Cool |
+| Both Heat·Cool, one heating while the other cools | Both are set to whichever started first |
+| One is Off or in Eco | Suggestion only |
+| Both Eco, one heating while the other cools | Alert only |
+
+A floor that is switched gets the last temperature it used in that mode. The app only alerts when it can't tell which floor changed first, a thermostat is offline, no earlier temperature is on record, or it already corrected a mode in the last 30 minutes.
+
+---
+
 ## Deploying updates
 
 Any time you change code, re-run:
@@ -172,6 +188,7 @@ build-push.sh              needs only GITHUB_USER + GITHUB_TOKEN
               │     ├── GET  /api/devices          → latest reading per thermostat
               │     ├── POST /api/devices/{id}/setpoint → set target temperature
               │     ├── POST /api/house/mode       → set both floors to HEAT, COOL or OFF
+              │     ├── GET  /api/house/status     → mode conflicts and suggested fix
               │     └── GET  /api/history          → SQLite history (up to 30 days)
               ├── app/config.py  ← all credentials read from SQLite with 60s TTL cache
               ├── asyncio poll loop (every 5 min) → Google SDM API → SQLite

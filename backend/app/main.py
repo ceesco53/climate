@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Literal
@@ -11,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import config as cfg
+from . import modesync
 from .database import (
     init_db, insert_reading, get_history, get_latest_readings,
     insert_govee_reading, get_govee_history, get_latest_govee_readings,
@@ -35,6 +37,20 @@ REFRESH_DELAY = 4
 _poll_task: asyncio.Task | None = None
 _refresh_task: asyncio.Task | None = None
 _control_lock = asyncio.Lock()
+
+# Readings can lag a command, so don't judge the modes until it has settled.
+SETTLE_SECONDS = 60
+_last_command: float | None = None
+
+
+async def _sync_modes(readings: list[dict]) -> None:
+    global _last_command
+    async with _control_lock:
+        if _last_command is not None and time.monotonic() - _last_command < SETTLE_SECONDS:
+            return
+        if await modesync.enforce(readings):
+            _last_command = time.monotonic()
+            _schedule_refresh()
 
 
 async def _refresh_after_command() -> None:
@@ -61,6 +77,10 @@ async def _poll_loop() -> None:
                 readings = await fetch_all_readings()
                 for reading in readings:
                     await insert_reading(reading)
+                try:
+                    await _sync_modes(readings)
+                except Exception:
+                    logger.exception("Mode check failed")
                 await check_token_expiry()
             else:
                 logger.info("Nest config incomplete — skipping Nest poll.")
@@ -188,6 +208,7 @@ class HouseModePayload(BaseModel):
 
 
 async def _control(action) -> dict:
+    global _last_command
     async with _control_lock:
         try:
             await action()
@@ -197,6 +218,7 @@ async def _control(action) -> dict:
             logger.exception("Thermostat command failed")
             raise HTTPException(status_code=502, detail="Could not reach the thermostats. Check the connection in Settings.")
         finally:
+            _last_command = time.monotonic()
             _schedule_refresh()
     return {"ok": True}
 
@@ -211,7 +233,14 @@ async def post_setpoint(device_id: str, payload: SetpointPayload):
 @app.post("/api/house/mode")
 async def post_house_mode(payload: HouseModePayload):
     """Mode is set for the whole house so the two floors never oppose each other."""
-    return await _control(lambda: set_house_mode(payload.mode))
+    setpoints = await modesync.recorded_setpoints(await get_latest_readings(), payload.mode)
+    return await _control(lambda: set_house_mode(payload.mode, setpoints=setpoints))
+
+
+@app.get("/api/house/status")
+async def house_status():
+    """Whether the floors' modes conflict, and what would resolve it."""
+    return await modesync.status(await get_latest_readings())
 
 
 @app.get("/api/history")

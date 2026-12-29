@@ -118,6 +118,38 @@ async def get_history(device_id: str, hours: int) -> list[dict]:
         return [dict(r) for r in rows]
 
 
+async def get_state_history(device_id: str) -> list[dict]:
+    """Mode and HVAC state, newest first (about a month of 5-minute polls)."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            """
+            SELECT timestamp, thermostat_mode, eco_mode, hvac_status
+            FROM thermostat_readings
+            WHERE device_id = ?
+            ORDER BY timestamp DESC
+            LIMIT 9000
+            """,
+            (device_id,),
+        )
+        return [dict(r) for r in await cur.fetchall()]
+
+
+async def get_last_setpoint(device_id: str, mode: str) -> float | None:
+    column = {"HEAT": "heat_setpoint_c", "COOL": "cool_setpoint_c"}[mode]
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            f"""
+            SELECT {column} FROM thermostat_readings
+            WHERE device_id = ? AND {column} IS NOT NULL
+            ORDER BY timestamp DESC LIMIT 1
+            """,
+            (device_id,),
+        )
+        row = await cur.fetchone()
+        return row[0] if row else None
+
+
 async def insert_govee_reading(reading: dict) -> None:
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute(

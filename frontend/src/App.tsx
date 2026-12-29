@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
 import { format, parseISO } from 'date-fns'
-import { fetchAuthStatus, fetchDevices, fetchGoveeDevices } from './api'
-import type { AuthStatus, GoveeReading, HouseMode, Reading } from './types'
+import { fetchAuthStatus, fetchDevices, fetchGoveeDevices, fetchHouseStatus } from './api'
+import type { AuthStatus, GoveeReading, HouseMode, HouseStatus, Reading } from './types'
 import { ThermostatPanel } from './components/ThermostatPanel'
 import { HouseModeControl } from './components/HouseModeControl'
 import { GoveePanel } from './components/GoveePanel'
@@ -43,6 +43,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [devices, setDevices] = useState<Reading[]>([])
   const [goveeDevices, setGoveeDevices] = useState<GoveeReading[]>([])
+  const [houseStatus, setHouseStatus] = useState<HouseStatus | null>(null)
   const [updatedAt, setUpdatedAt] = useState<string | null>(null)
   // Kept in the URL so a reload or bookmark opens the same tab.
   const [tab, setTab] = useState<Tab>(() => (window.location.hash === '#sensors' ? 'sensors' : 'thermostats'))
@@ -63,7 +64,8 @@ export default function App() {
 
   const loadDevices = useCallback(async () => {
     try {
-      const [nest, govee] = await Promise.all([fetchDevices(), fetchGoveeDevices()])
+      const [nest, govee, house] = await Promise.all([fetchDevices(), fetchGoveeDevices(), fetchHouseStatus()])
+      setHouseStatus(house)
       setDevices(sortDevices(nest.devices))
       setGoveeDevices(govee.devices)
       setUpdatedAt(nest.timestamp)
@@ -105,6 +107,7 @@ export default function App() {
   }
 
   const handleHouseMode = (mode: HouseMode) => {
+    setHouseStatus(null)
     setDevices((ds) => ds.map((d) => {
       if (d.location !== 'upstairs' && d.location !== 'downstairs') return d
       if (d.thermostat_mode === mode && d.eco_mode !== 'MANUAL_ECO') return d
@@ -259,7 +262,7 @@ export default function App() {
             </div>
           ) : (
             <>
-              <HouseModeControl devices={devices} onChanged={handleHouseMode} onFailed={reloadSoon} />
+              <HouseModeControl devices={devices} status={houseStatus} onChanged={handleHouseMode} onFailed={reloadSoon} />
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5">
                 {devices.map((d) => (
                   <ThermostatPanel key={d.device_id} current={d} onSetpoint={handleSetpoint} />

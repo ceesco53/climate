@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 from datetime import datetime, timedelta, timezone
@@ -22,8 +23,9 @@ EXPIRY_WARNING = timedelta(hours=24)
 class ControlError(Exception):
     """A thermostat command that could not be carried out."""
 
-    def __init__(self, detail: str, status_code: int = 502):
+    def __init__(self, detail: str, status_code: int = 502, changed: bool = False):
         super().__init__(detail)
+        self.changed = changed  # a thermostat accepted a command before the failure
         self.detail = detail
         self.status_code = status_code
 
@@ -248,9 +250,33 @@ async def set_setpoint(device_id: str, heat_c: float | None, cool_c: float | Non
         await _execute(client, token, device_id, f"ThermostatTemperatureSetpoint.{command}", params)
 
 
-async def set_house_mode(mode: str) -> None:
-    """Put both floors in the same mode, undoing the change if either one fails."""
-    readings = {r["location"]: r for r in await fetch_all_readings() if r["location"]}
+async def _restore_setpoint(client: httpx.AsyncClient, token: str, reading: dict, mode: str, celsius: float) -> str | None:
+    """Returns a warning instead of failing: matching modes matter more than the temperature."""
+    command, params = {
+        "HEAT": ("SetHeat", {"heatCelsius": celsius}),
+        "COOL": ("SetCool", {"coolCelsius": celsius}),
+    }[mode]
+    for attempt in range(2):
+        try:
+            await _execute(client, token, reading["device_id"], f"ThermostatTemperatureSetpoint.{command}", params)
+            return None
+        except ControlError as exc:
+            logger.warning("Setpoint after mode change failed on %s: %s", reading["location"], exc.detail)
+            if attempt == 0:
+                await asyncio.sleep(2)  # the thermostat may still be switching modes
+    return f"{reading['location'].capitalize()}'s temperature could not be set, so check it."
+
+
+async def set_house_mode(
+    mode: str, current: list[dict] | None = None, setpoints: dict[str, float] | None = None,
+) -> list[str]:
+    """Put both floors in the same mode, undoing the change if either one fails.
+
+    setpoints gives a temperature by device ID for floors that change mode. Returns warnings.
+    """
+    if current is None:
+        current = await fetch_all_readings()
+    readings = {r["location"]: r for r in current if r["location"]}
     missing = [loc for loc in HOUSE_LOCATIONS if loc not in readings]
     if missing:
         raise ControlError(f"No thermostat found for {' and '.join(missing)}. Check Thermostat Labels in Settings.", 409)
@@ -261,6 +287,7 @@ async def set_house_mode(mode: str) -> None:
 
     token = await _get_access_token()
     touched: list[dict] = []
+    accepted = False
     async with httpx.AsyncClient() as client:
         try:
             for r in floors:
@@ -270,7 +297,9 @@ async def set_house_mode(mode: str) -> None:
                 touched.append(r)
                 if in_eco:
                     await _execute(client, token, r["device_id"], "ThermostatEco.SetMode", {"mode": "OFF"})
+                    accepted = True
                 await _execute(client, token, r["device_id"], "ThermostatMode.SetMode", {"mode": mode})
+                accepted = True
         except ControlError as exc:
             failed = touched[-1]["location"]
             stuck = []
@@ -287,7 +316,13 @@ async def set_house_mode(mode: str) -> None:
                 f"Could not confirm the previous mode was restored on {' and '.join(stuck)}; check the thermostats."
                 if stuck else "Both floors were put back to their previous modes."
             )
-            raise ControlError(f"{failed.capitalize()} did not change. {exc.detail} {outcome}", exc.status_code) from exc
+            raise ControlError(f"{failed.capitalize()} did not change. {exc.detail} {outcome}", exc.status_code, accepted) from exc
+
+        warnings = [
+            await _restore_setpoint(client, token, r, mode, setpoints[r["device_id"]])
+            for r in touched if setpoints and r["device_id"] in setpoints
+        ]
+    return [w for w in warnings if w]
 
 
 async def is_authenticated() -> bool:

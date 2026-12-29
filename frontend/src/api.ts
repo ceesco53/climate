@@ -2,6 +2,7 @@ import axios from 'axios'
 import type {
   AuthStatus, ConfigPayload, ConfigStatus,
   DevicesResponse, HistoryResponse,
+  HouseMode,
   GoveeDevicesResponse, GoveeHistoryResponse, GoveeDiscoverDevice,
 } from './types'
 
@@ -14,6 +15,10 @@ export async function saveConfig(payload: ConfigPayload): Promise<void> {
   await axios.post('/api/config', payload)
 }
 
+export async function sendTestNotification(): Promise<void> {
+  await axios.post('/api/notifications/test')
+}
+
 export async function fetchAuthStatus(): Promise<AuthStatus> {
   const { data } = await axios.get<AuthStatus>('/api/auth/status')
   return data
@@ -22,6 +27,23 @@ export async function fetchAuthStatus(): Promise<AuthStatus> {
 export async function fetchDevices(): Promise<DevicesResponse> {
   const { data } = await axios.get<DevicesResponse>('/api/devices')
   return data
+}
+
+export async function setSetpoint(
+  deviceId: string,
+  setpoint: { heat_c?: number; cool_c?: number },
+): Promise<void> {
+  await axios.post(`/api/devices/${encodeURIComponent(deviceId)}/setpoint`, setpoint)
+}
+
+export async function setHouseMode(mode: HouseMode): Promise<void> {
+  await axios.post('/api/house/mode', { mode })
+}
+
+/** The server's explanation when it gave one, otherwise a fallback. */
+export function errorText(e: unknown, fallback: string): string {
+  const detail = axios.isAxiosError(e) ? e.response?.data?.detail : null
+  return typeof detail === 'string' ? detail : fallback
 }
 
 export async function fetchHistory(deviceId: string, hours: number): Promise<HistoryResponse> {

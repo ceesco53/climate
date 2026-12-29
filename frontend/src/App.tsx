@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import clsx from 'clsx'
 import { format, parseISO } from 'date-fns'
 import { fetchAuthStatus, fetchDevices, fetchGoveeDevices } from './api'
-import type { AuthStatus, GoveeReading, Reading } from './types'
+import type { AuthStatus, GoveeReading, HouseMode, Reading } from './types'
 import { ThermostatPanel } from './components/ThermostatPanel'
+import { HouseModeControl } from './components/HouseModeControl'
 import { GoveePanel } from './components/GoveePanel'
 import { SettingsModal } from './components/SettingsModal'
 
 const REFRESH_MS = 5 * 60 * 1000
+// The server re-reads the thermostats 4 s after a command.
+const AFTER_COMMAND_MS = 7000
 
 function sortDevices(devices: Reading[]): Reading[] {
   const order = ['upstairs', 'downstairs']
@@ -19,6 +23,12 @@ function sortDevices(devices: Reading[]): Reading[] {
     return ai - bi
   })
 }
+
+type Tab = 'thermostats' | 'sensors'
+const TABS: { id: Tab; label: string }[] = [
+  { id: 'thermostats', label: 'Thermostats' },
+  { id: 'sensors', label: 'Sensors' },
+]
 
 type Stage = 'loading' | 'needs-credentials' | 'needs-auth' | 'dashboard'
 
@@ -34,8 +44,13 @@ export default function App() {
   const [devices, setDevices] = useState<Reading[]>([])
   const [goveeDevices, setGoveeDevices] = useState<GoveeReading[]>([])
   const [updatedAt, setUpdatedAt] = useState<string | null>(null)
+  // Kept in the URL so a reload or bookmark opens the same tab.
+  const [tab, setTab] = useState<Tab>(() => (window.location.hash === '#sensors' ? 'sensors' : 'thermostats'))
+  const [sensorsOpened, setSensorsOpened] = useState(tab === 'sensors')
   const [error, setError] = useState<string | null>(null)
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
+
+  const reloadRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const checkStatus = useCallback(async () => {
     try {
@@ -73,6 +88,36 @@ export default function App() {
       if (intervalRef.current) clearInterval(intervalRef.current)
     }
   }, [stage, loadDevices])
+
+  useEffect(() => () => {
+    if (reloadRef.current) clearTimeout(reloadRef.current)
+  }, [])
+
+  const reloadSoon = () => {
+    if (reloadRef.current) clearTimeout(reloadRef.current)
+    reloadRef.current = setTimeout(loadDevices, AFTER_COMMAND_MS)
+  }
+
+  // Show an accepted change straight away; reloadSoon then confirms it.
+  const handleSetpoint = (deviceId: string, patch: Partial<Reading>) => {
+    setDevices((ds) => ds.map((d) => (d.device_id === deviceId ? { ...d, ...patch } : d)))
+    reloadSoon()
+  }
+
+  const handleHouseMode = (mode: HouseMode) => {
+    setDevices((ds) => ds.map((d) => {
+      if (d.location !== 'upstairs' && d.location !== 'downstairs') return d
+      if (d.thermostat_mode === mode && d.eco_mode !== 'MANUAL_ECO') return d
+      return { ...d, thermostat_mode: mode, eco_mode: 'OFF', heat_setpoint_c: null, cool_setpoint_c: null }
+    }))
+    reloadSoon()
+  }
+
+  const selectTab = (next: Tab) => {
+    setTab(next)
+    if (next === 'sensors') setSensorsOpened(true)
+    window.history.replaceState(null, '', `#${next}`)
+  }
 
   const handleConfigSaved = () => {
     checkStatus()
@@ -152,23 +197,48 @@ export default function App() {
 
   return (
     <>
-      <div className="min-h-screen px-4 py-6 max-w-7xl mx-auto">
-        <div className="flex items-center justify-between mb-6">
-          <div>
-            <h1 className="text-xl font-bold text-slate-100 tracking-tight">Climate Dashboard</h1>
-            <p className="text-xs text-slate-500 mt-0.5">Nest Learning Thermostat · Gen 4</p>
-          </div>
-          <div className="flex items-center gap-4">
-            {lastUpdated && <p className="text-xs text-slate-600">Updated {lastUpdated}</p>}
+      <div className="min-h-screen px-3 sm:px-4 pb-8 max-w-7xl mx-auto">
+        <header className="sticky top-0 z-10 bg-surface -mx-3 px-3 sm:-mx-4 sm:px-4 pt-3 pb-3 mb-3">
+          <div className="flex items-center justify-between gap-3 mb-3">
+            <div>
+              <h1 className="text-xl font-bold text-slate-100 tracking-tight">Climate Dashboard</h1>
+              {lastUpdated && <p className="text-xs text-slate-400 mt-0.5">Updated {lastUpdated}</p>}
+            </div>
             <button
               onClick={() => setSettingsOpen(true)}
               title="Settings"
-              className="text-slate-600 hover:text-slate-300 transition-colors text-lg"
+              aria-label="Settings"
+              className="w-11 h-11 -mr-2 flex items-center justify-center text-slate-400 hover:text-slate-200 transition-colors text-xl"
             >
               ⚙
             </button>
           </div>
-        </div>
+          <div role="tablist" aria-label="Dashboard sections" className="flex gap-1 bg-surface-card border border-surface-border rounded-lg p-1 sm:max-w-sm">
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                id={`tab-${t.id}`}
+                role="tab"
+                aria-selected={tab === t.id}
+                aria-controls={`panel-${t.id}`}
+                tabIndex={tab === t.id ? 0 : -1}
+                onClick={() => selectTab(t.id)}
+                onKeyDown={(e) => {
+                  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+                  const other: Tab = t.id === 'sensors' ? 'thermostats' : 'sensors'
+                  selectTab(other)
+                  document.getElementById(`tab-${other}`)?.focus()
+                }}
+                className={clsx(
+                  'flex-1 min-h-[44px] rounded-md text-sm font-semibold transition-colors',
+                  tab === t.id ? 'bg-indigo-600 text-white' : 'text-slate-300 hover:bg-surface-border',
+                )}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </header>
 
         {error && (
           <div className="mb-4 px-4 py-3 bg-red-900/30 border border-red-800 rounded-lg text-red-300 text-sm">
@@ -176,67 +246,70 @@ export default function App() {
           </div>
         )}
 
-        {devices.length === 0 && goveeDevices.length === 0 ? (
-          <div className="text-center py-16 text-slate-500 text-sm space-y-2">
-            <p>No data yet — readings are collected every 5 minutes.</p>
-            <p className="text-xs">
-              If this persists, open{' '}
-              <button onClick={() => setSettingsOpen(true)} className="underline">
-                Settings
-              </button>{' '}
-              and verify your credentials.
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-8">
-            {devices.length > 0 && (
-              <section>
-                <h2 className="text-xs font-semibold text-slate-500 uppercase tracking-widest mb-3">Thermostats</h2>
-                <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
-                  {devices.map((d) => (
-                    <ThermostatPanel key={d.device_id} current={d} />
-                  ))}
-                </div>
-              </section>
-            )}
-            {goveeDevices.length > 0 && (
-              <section>
-                <h2 className="text-xs font-semibold text-slate-500 uppercase tracking-widest mb-3">Hygrometers</h2>
-                <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
-                  {goveeDevices.map((d) => (
-                    <GoveePanel key={d.device_id} current={d} />
-                  ))}
-                </div>
-              </section>
-            )}
-          </div>
-        )}
+        {/* Hidden rather than unmounted, so switching tabs can't drop an unsaved setpoint. */}
+        <div role="tabpanel" id="panel-thermostats" aria-labelledby="tab-thermostats" hidden={tab !== 'thermostats'}>
+          {devices.length === 0 ? (
+            <div className="text-center py-16 text-slate-400 text-sm space-y-2">
+              <p>No thermostat data yet. Readings are collected every 5 minutes.</p>
+              <p>
+                If this persists, open{' '}
+                <button onClick={() => setSettingsOpen(true)} className="underline">Settings</button>{' '}
+                and verify your credentials.
+              </p>
+            </div>
+          ) : (
+            <>
+              <HouseModeControl devices={devices} onChanged={handleHouseMode} onFailed={reloadSoon} />
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5">
+                {devices.map((d) => (
+                  <ThermostatPanel key={d.device_id} current={d} onSetpoint={handleSetpoint} />
+                ))}
+              </div>
+              <div className="mt-6 flex flex-wrap gap-4 text-xs text-slate-400 justify-center">
+                <span className="flex items-center gap-1.5">
+                  <span className="w-8 border-t-2 border-slate-300 inline-block" />
+                  Actual temp
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="w-8 border-t-2 border-dashed border-orange-400 inline-block" />
+                  Heat setpoint
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="w-8 border-t-2 border-dashed border-sky-400 inline-block" />
+                  Cool setpoint
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="w-4 h-3 bg-red-500/20 border border-red-500/30 inline-block rounded-sm" />
+                  Heating active
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="w-4 h-3 bg-blue-500/20 border border-blue-500/30 inline-block rounded-sm" />
+                  Cooling active
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="w-8 border-t-2 border-indigo-400 inline-block" />
+                  Humidity
+                </span>
+              </div>
+            </>
+          )}
+        </div>
 
-        <div className="mt-6 flex flex-wrap gap-4 text-xs text-slate-600 justify-center">
-          <span className="flex items-center gap-1.5">
-            <span className="w-8 border-t-2 border-slate-300 inline-block" />
-            Actual temp
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="w-8 border-t-2 border-dashed border-orange-400 inline-block" />
-            Heat setpoint
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="w-8 border-t-2 border-dashed border-sky-400 inline-block" />
-            Cool setpoint
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="w-4 h-3 bg-red-500/20 border border-red-500/30 inline-block rounded-sm" />
-            Heating active
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="w-4 h-3 bg-blue-500/20 border border-blue-500/30 inline-block rounded-sm" />
-            Cooling active
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="w-8 border-t-2 border-indigo-400 inline-block" />
-            Humidity
-          </span>
+        <div role="tabpanel" id="panel-sensors" aria-labelledby="tab-sensors" hidden={tab !== 'sensors'}>
+          {goveeDevices.length === 0 ? (
+            <div className="text-center py-16 text-slate-400 text-sm">
+              <p>
+                No sensors to show. Add or select them in{' '}
+                <button onClick={() => setSettingsOpen(true)} className="underline">Settings</button>.
+              </p>
+            </div>
+          ) : sensorsOpened && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5">
+              {goveeDevices.map((d) => (
+                <GoveePanel key={d.device_id} current={d} />
+              ))}
+            </div>
+          )}
         </div>
       </div>
 

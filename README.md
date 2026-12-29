@@ -1,6 +1,6 @@
 # Climate Dashboard
 
-Historical timeline dashboard for two Nest Learning Thermostat (4th Gen) units — Upstairs and Downstairs. Polls the Google Smart Device Management API every 5 minutes and stores readings in SQLite. Deployed at [climate.ingress.realmclick.com](https://climate.ingress.realmclick.com).
+Thermostat controls and historical timeline dashboard for two Nest Learning Thermostat (4th Gen) units — Upstairs and Downstairs. Polls the Google Smart Device Management API every 5 minutes and stores readings in SQLite. Deployed at [climate.ingress.realmclick.com](https://climate.ingress.realmclick.com).
 
 ## Design: credentials live in the database, not in env vars or k8s secrets
 
@@ -113,6 +113,14 @@ Click **Connect Google Nest →** in the Settings panel. You will be redirected 
 
 Back in Settings (⚙ icon, top-right), scroll to **Thermostat Labels**. Select which thermostat is Upstairs and which is Downstairs from the dropdowns and click **Save labels**.
 
+### 6. Get sign-in expiry alerts through Kestrel
+
+While the Google OAuth consent screen is in **Testing**, Google expires the sign-in after 7 days. Climate sends an alert 24 hours before, and another if it does expire.
+
+1. In Kestrel, open **Webhooks**, add one that targets **RemindMe**, and copy its URL (it is shown once).
+2. In Climate, open **Settings → Notifications**, paste it, click **Save webhook**, then **Send test**.
+3. To have Kestrel pass these on to Discord, switch on **Webhooks** in Kestrel's notification settings.
+
 ---
 
 ## Deploying updates
@@ -162,6 +170,8 @@ build-push.sh              needs only GITHUB_USER + GITHUB_TOKEN
               │     ├── GET  /api/auth/callback    → exchange code, store refresh token
               │     ├── GET  /api/auth/status      → credentials_configured + authenticated
               │     ├── GET  /api/devices          → latest reading per thermostat
+              │     ├── POST /api/devices/{id}/setpoint → set target temperature
+              │     ├── POST /api/house/mode       → set both floors to HEAT, COOL or OFF
               │     └── GET  /api/history          → SQLite history (up to 30 days)
               ├── app/config.py  ← all credentials read from SQLite with 60s TTL cache
               ├── asyncio poll loop (every 5 min) → Google SDM API → SQLite

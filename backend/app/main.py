@@ -3,26 +3,55 @@ import logging
 import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from . import config as cfg
 from .database import (
     init_db, insert_reading, get_history, get_latest_readings,
     insert_govee_reading, get_govee_history, get_latest_govee_readings,
 )
-from .nest import fetch_all_readings, get_auth_url, exchange_code, is_authenticated, credentials_configured
+from .nest import (
+    fetch_all_readings, get_auth_url, exchange_code, is_authenticated, credentials_configured,
+    set_house_mode, set_setpoint, ControlError, check_token_expiry, token_expires_at,
+)
+from .notifications import kestrel_url_refusal, notify
 from .govee import fetch_all_readings as govee_fetch, is_configured as govee_configured, list_devices_raw
 
 logging.basicConfig(level=logging.INFO)
+# httpx logs full request URLs at INFO, and a webhook URL is itself a credential.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 
 POLL_INTERVAL = int(os.getenv("POLL_INTERVAL_SECONDS", "300"))
 
+# Google takes a moment to report a change, so re-read shortly after a command.
+REFRESH_DELAY = 4
+
 _poll_task: asyncio.Task | None = None
+_refresh_task: asyncio.Task | None = None
+_control_lock = asyncio.Lock()
+
+
+async def _refresh_after_command() -> None:
+    await asyncio.sleep(REFRESH_DELAY)
+    try:
+        for reading in await fetch_all_readings():
+            await insert_reading(reading)
+    except Exception:
+        logger.exception("Refresh after command failed")
+
+
+def _schedule_refresh() -> None:
+    """Restarting the timer means a burst of changes costs one read, not many."""
+    global _refresh_task
+    if _refresh_task:
+        _refresh_task.cancel()
+    _refresh_task = asyncio.create_task(_refresh_after_command())
 
 
 async def _poll_loop() -> None:
@@ -32,6 +61,7 @@ async def _poll_loop() -> None:
                 readings = await fetch_all_readings()
                 for reading in readings:
                     await insert_reading(reading)
+                await check_token_expiry()
             else:
                 logger.info("Nest config incomplete — skipping Nest poll.")
 
@@ -54,6 +84,8 @@ async def lifespan(app: FastAPI):
     yield
     if _poll_task:
         _poll_task.cancel()
+    if _refresh_task:
+        _refresh_task.cancel()
 
 
 app = FastAPI(title="Climate Dashboard", lifespan=lifespan)
@@ -79,6 +111,7 @@ class ConfigPayload(BaseModel):
     govee_device_labels: str | None = None    # JSON: {"device_id": "label"}
     govee_selected_devices: str | None = None # JSON: ["device_id", ...]
     discord_webhook_url: str | None = None
+    kestrel_webhook_url: str | None = None
 
 
 @app.get("/api/config/status")
@@ -91,10 +124,19 @@ async def config_status():
 async def save_config(payload: ConfigPayload):
     """Persist credential values to the SQLite config store."""
     updates = payload.model_dump(exclude_none=True)
+    if payload.kestrel_webhook_url and (why := kestrel_url_refusal(payload.kestrel_webhook_url)):
+        raise HTTPException(status_code=422, detail=why)
     for key, value in updates.items():
         if value:
             await cfg.set(key, value)
     return {"ok": True, "saved": list(updates.keys())}
+
+
+@app.post("/api/notifications/test")
+async def test_notification():
+    if not await notify("Climate: test notification", "Google Nest sign-in warnings will arrive here."):
+        raise HTTPException(status_code=502, detail="The test was not accepted. Check the webhook URL.")
+    return {"ok": True}
 
 
 # ── OAuth ─────────────────────────────────────────────────────────────────────
@@ -120,6 +162,7 @@ async def auth_status():
     return {
         "credentials_configured": await credentials_configured(),
         "authenticated": await is_authenticated(),
+        "token_expires_at": await token_expires_at(),
     }
 
 
@@ -132,6 +175,43 @@ async def get_devices():
         return {"devices": rows, "timestamp": datetime.now(timezone.utc).isoformat()}
     except Exception as exc:
         raise HTTPException(status_code=503, detail=str(exc))
+
+
+class SetpointPayload(BaseModel):
+    # Nest's 50-90°F range, in Celsius.
+    heat_c: float | None = Field(default=None, ge=10, le=32.3)
+    cool_c: float | None = Field(default=None, ge=10, le=32.3)
+
+
+class HouseModePayload(BaseModel):
+    mode: Literal["HEAT", "COOL", "OFF"]
+
+
+async def _control(action) -> dict:
+    async with _control_lock:
+        try:
+            await action()
+        except ControlError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+        except Exception:
+            logger.exception("Thermostat command failed")
+            raise HTTPException(status_code=502, detail="Could not reach the thermostats. Check the connection in Settings.")
+        finally:
+            _schedule_refresh()
+    return {"ok": True}
+
+
+@app.post("/api/devices/{device_id}/setpoint")
+async def post_setpoint(device_id: str, payload: SetpointPayload):
+    if device_id not in {r["device_id"] for r in await get_latest_readings()}:
+        raise HTTPException(status_code=404, detail="Unknown thermostat.")
+    return await _control(lambda: set_setpoint(device_id, payload.heat_c, payload.cool_c))
+
+
+@app.post("/api/house/mode")
+async def post_house_mode(payload: HouseModePayload):
+    """Mode is set for the whole house so the two floors never oppose each other."""
+    return await _control(lambda: set_house_mode(payload.mode))
 
 
 @app.get("/api/history")

@@ -9,7 +9,14 @@ export interface Reading {
   thermostat_mode: 'HEAT' | 'COOL' | 'HEATCOOL' | 'OFF' | null
   heat_setpoint_c: number | null
   cool_setpoint_c: number | null
+  // Only on the latest reading, and null on rows stored before these were recorded.
+  eco_mode?: 'MANUAL_ECO' | 'OFF' | null
+  eco_heat_c?: number | null
+  eco_cool_c?: number | null
+  online?: number | null  // 1 = online, 0 = offline
 }
+
+export type HouseMode = 'HEAT' | 'COOL' | 'OFF'
 
 export interface DevicesResponse {
   devices: Reading[]
@@ -32,11 +39,13 @@ export interface ConfigStatus {
   govee_api_key: boolean
   govee_device_labels: boolean
   discord_webhook_url: boolean
+  kestrel_webhook_url: boolean
 }
 
 export interface AuthStatus {
   credentials_configured: boolean
   authenticated: boolean
+  token_expires_at?: string | null
 }
 
 export interface GoveeReading {
@@ -78,6 +87,7 @@ export interface ConfigPayload {
   govee_device_labels?: string    // JSON string
   govee_selected_devices?: string // JSON string
   discord_webhook_url?: string
+  kestrel_webhook_url?: string
 }
 
 export type RangeHours = 1 | 6 | 24 | 168 | 720

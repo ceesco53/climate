@@ -21,6 +21,14 @@ async def init_db() -> None:
                 cool_setpoint_c REAL
             )
         """)
+        # Columns added after the first release; existing databases need them too.
+        cur = await db.execute("PRAGMA table_info(thermostat_readings)")
+        existing = {row[1] for row in await cur.fetchall()}
+        for column, sql_type in (
+            ("eco_mode", "TEXT"), ("eco_heat_c", "REAL"), ("eco_cool_c", "REAL"), ("online", "INTEGER"),
+        ):
+            if column not in existing:
+                await db.execute(f"ALTER TABLE thermostat_readings ADD COLUMN {column} {sql_type}")
         await db.execute("""
             CREATE INDEX IF NOT EXISTS idx_device_timestamp
             ON thermostat_readings(device_id, timestamp)
@@ -79,10 +87,12 @@ async def insert_reading(reading: dict) -> None:
             """
             INSERT INTO thermostat_readings
                 (device_id, display_name, location, timestamp, ambient_temp_c,
-                 ambient_humidity, hvac_status, thermostat_mode, heat_setpoint_c, cool_setpoint_c)
+                 ambient_humidity, hvac_status, thermostat_mode, heat_setpoint_c, cool_setpoint_c,
+                 eco_mode, eco_heat_c, eco_cool_c, online)
             VALUES
                 (:device_id, :display_name, :location, :timestamp, :ambient_temp_c,
-                 :ambient_humidity, :hvac_status, :thermostat_mode, :heat_setpoint_c, :cool_setpoint_c)
+                 :ambient_humidity, :hvac_status, :thermostat_mode, :heat_setpoint_c, :cool_setpoint_c,
+                 :eco_mode, :eco_heat_c, :eco_cool_c, :online)
             """,
             reading,
         )
@@ -168,7 +178,8 @@ async def get_latest_readings() -> list[dict]:
             """
             SELECT r.device_id, r.display_name, r.location, r.timestamp,
                    r.ambient_temp_c, r.ambient_humidity, r.hvac_status,
-                   r.thermostat_mode, r.heat_setpoint_c, r.cool_setpoint_c
+                   r.thermostat_mode, r.heat_setpoint_c, r.cool_setpoint_c,
+                   r.eco_mode, r.eco_heat_c, r.eco_cool_c, r.online
             FROM thermostat_readings r
             INNER JOIN (
                 SELECT device_id, MAX(timestamp) AS max_ts

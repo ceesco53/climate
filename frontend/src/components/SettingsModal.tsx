@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
-import { discoverGoveeDevices, fetchConfigStatus, fetchDevices, saveConfig } from '../api'
+import { format, parseISO } from 'date-fns'
+import {
+  discoverGoveeDevices, errorText, fetchAuthStatus, fetchConfigStatus, fetchDevices, saveConfig, sendTestNotification,
+} from '../api'
 import type { ConfigStatus, GoveeDiscoverDevice, Reading } from '../types'
 
 interface Props {
@@ -80,6 +83,14 @@ export function SettingsModal({ onClose, onConfigSaved }: Props) {
   const [deviceError, setDeviceError] = useState<string | null>(null)
   const [deviceSaved, setDeviceSaved] = useState(false)
 
+  const [tokenExpiresAt, setTokenExpiresAt] = useState<string | null>(null)
+
+  // Kestrel form
+  const [kestrelUrl, setKestrelUrl] = useState('')
+  const [kestrelBusy, setKestrelBusy] = useState(false)
+  const [kestrelError, setKestrelError] = useState<string | null>(null)
+  const [kestrelNote, setKestrelNote] = useState<string | null>(null)
+
   // Discord form
   const [discordUrl, setDiscordUrl] = useState('')
   const [discordSaving, setDiscordSaving] = useState(false)
@@ -104,6 +115,7 @@ export function SettingsModal({ onClose, onConfigSaved }: Props) {
   const reload = async () => {
     const status = await fetchConfigStatus()
     setConfigStatus(status)
+    fetchAuthStatus().then((a) => setTokenExpiresAt(a.token_expires_at ?? null)).catch(() => {})
     try {
       const res = await fetchDevices()
       setDevices(res.devices)
@@ -220,6 +232,26 @@ export function SettingsModal({ onClose, onConfigSaved }: Props) {
     }
   }
 
+  const runKestrel = async (action: () => Promise<void>, note: string, fallback: string) => {
+    setKestrelBusy(true)
+    setKestrelError(null)
+    setKestrelNote(null)
+    try {
+      await action()
+      setKestrelNote(note)
+    } catch (e) {
+      setKestrelError(errorText(e, fallback))
+    } finally {
+      setKestrelBusy(false)
+    }
+  }
+  const handleKestrelSave = () => runKestrel(async () => {
+    await saveConfig({ kestrel_webhook_url: kestrelUrl.trim() })
+    setKestrelUrl('')
+    await reload()
+  }, 'Saved.', 'Save failed')
+  const handleNotifyTest = () => runKestrel(sendTestNotification, 'Test sent.', 'The test could not be sent.')
+
   const handleDiscordSave = async () => {
     setDiscordSaving(true)
     setDiscordError(null)
@@ -242,14 +274,14 @@ export function SettingsModal({ onClose, onConfigSaved }: Props) {
   return (
     <div
       ref={overlayRef}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-2 sm:px-4"
       onClick={(e) => e.target === overlayRef.current && onClose()}
     >
-      <div className="bg-surface-card border border-surface-border rounded-xl w-full max-w-lg shadow-2xl overflow-y-auto max-h-[90vh]">
+      <div className="bg-surface-card border border-surface-border rounded-xl w-full max-w-lg shadow-2xl overflow-y-auto max-h-[90dvh]">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-surface-border">
           <h2 className="font-semibold text-slate-100">Settings</h2>
-          <button onClick={onClose} className="text-slate-500 hover:text-slate-300 text-lg leading-none">
+          <button onClick={onClose} aria-label="Close settings" className="w-11 h-11 -my-2 -mr-3 text-slate-400 hover:text-slate-200 text-lg leading-none">
             ✕
           </button>
         </div>
@@ -295,7 +327,7 @@ export function SettingsModal({ onClose, onConfigSaved }: Props) {
             <button
               onClick={handleCredSave}
               disabled={credSaving || (!clientId && !clientSecret && !projectId)}
-              className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-sm font-medium rounded transition-colors"
+              className="px-4 py-2.5 sm:py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-sm font-medium rounded transition-colors"
             >
               {credSaving ? 'Saving…' : 'Save credentials'}
             </button>
@@ -308,7 +340,9 @@ export function SettingsModal({ onClose, onConfigSaved }: Props) {
               {configStatus && <StatusDot on={configStatus.google_refresh_token} />}
             </div>
             {configStatus?.google_refresh_token ? (
-              <p className="text-xs text-emerald-400">Connected — Google account authorized.</p>
+              <p className="text-xs text-emerald-400">Connected — Google account authorized.
+                {tokenExpiresAt && ` Expected to expire ${format(parseISO(tokenExpiresAt), 'EEE, MMM d, h:mm a')}.`}
+              </p>
             ) : (
               <p className="text-xs text-slate-500">
                 After saving credentials above, authorize access to your Nest thermostats.
@@ -317,7 +351,7 @@ export function SettingsModal({ onClose, onConfigSaved }: Props) {
             <a
               href="/api/auth/start"
               className={clsx(
-                'inline-block px-4 py-1.5 text-sm font-medium rounded transition-colors',
+                'inline-block px-4 py-2.5 sm:py-1.5 text-sm font-medium rounded transition-colors',
                 credentialsConfigured
                   ? 'bg-indigo-600 hover:bg-indigo-500 text-white'
                   : 'bg-slate-700 text-slate-500 pointer-events-none'
@@ -384,7 +418,7 @@ export function SettingsModal({ onClose, onConfigSaved }: Props) {
                 <button
                   onClick={handleDeviceSave}
                   disabled={deviceSaving || !upstairsId || !downstairsId}
-                  className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-sm font-medium rounded transition-colors"
+                  className="px-4 py-2.5 sm:py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-sm font-medium rounded transition-colors"
                 >
                   {deviceSaving ? 'Saving…' : 'Save labels'}
                 </button>
@@ -396,11 +430,38 @@ export function SettingsModal({ onClose, onConfigSaved }: Props) {
           <section className="space-y-3">
             <div className="flex items-center gap-2">
               <h3 className="text-sm font-semibold text-slate-300">Notifications</h3>
-              {configStatus && <StatusDot on={configStatus.discord_webhook_url} />}
+              {configStatus && <StatusDot on={configStatus.kestrel_webhook_url || configStatus.discord_webhook_url} />}
             </div>
             <p className="text-xs text-slate-500">
-              Paste a Discord webhook URL to get a message when Google Nest re-authorization is required.
+              Get a message a day before the Google Nest sign-in expires, and again if it does. In Kestrel, open
+              Webhooks, add one that targets RemindMe, and paste its URL here.
             </p>
+            <Field
+              label="Kestrel Webhook URL"
+              value={kestrelUrl}
+              onChange={setKestrelUrl}
+              type="password"
+              placeholder={configStatus?.kestrel_webhook_url ? '(already set — enter to replace)' : 'https://…/api/hooks/whk_…'}
+            />
+            {kestrelError && <p className="text-xs text-red-400" role="alert">{kestrelError}</p>}
+            {kestrelNote && <p className="text-xs text-emerald-400" role="status">{kestrelNote}</p>}
+            <div className="flex gap-2">
+              <button
+                onClick={handleKestrelSave}
+                disabled={kestrelBusy || !kestrelUrl.trim()}
+                className="px-4 py-2.5 sm:py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-sm font-medium rounded transition-colors"
+              >
+                Save webhook
+              </button>
+              <button
+                onClick={handleNotifyTest}
+                disabled={kestrelBusy || !(configStatus?.kestrel_webhook_url || configStatus?.discord_webhook_url)}
+                className="px-4 py-2.5 sm:py-1.5 border border-surface-border hover:bg-surface-border disabled:opacity-40 text-slate-200 text-sm font-medium rounded transition-colors"
+              >
+                Send test
+              </button>
+            </div>
+            <p className="text-xs text-slate-500">Discord is used if Kestrel isn't set or can't be reached.</p>
             <Field
               label="Discord Webhook URL"
               value={discordUrl}
@@ -413,9 +474,9 @@ export function SettingsModal({ onClose, onConfigSaved }: Props) {
             <button
               onClick={handleDiscordSave}
               disabled={discordSaving || !discordUrl.trim()}
-              className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-sm font-medium rounded transition-colors"
+              className="px-4 py-2.5 sm:py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-sm font-medium rounded transition-colors"
             >
-              {discordSaving ? 'Saving…' : 'Save webhook'}
+              {discordSaving ? 'Saving…' : 'Save Discord webhook'}
             </button>
           </section>
 
@@ -437,7 +498,7 @@ export function SettingsModal({ onClose, onConfigSaved }: Props) {
             <button
               onClick={handleGoveeKeySave}
               disabled={goveeKeySaving || !goveeKey.trim()}
-              className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-sm font-medium rounded transition-colors"
+              className="px-4 py-2.5 sm:py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-sm font-medium rounded transition-colors"
             >
               {goveeKeySaving ? 'Saving…' : 'Save API key'}
             </button>
@@ -492,7 +553,7 @@ export function SettingsModal({ onClose, onConfigSaved }: Props) {
                     <button
                       onClick={handleGoveeLabelSave}
                       disabled={goveeLabelSaving}
-                      className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-sm font-medium rounded transition-colors"
+                      className="px-4 py-2.5 sm:py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-sm font-medium rounded transition-colors"
                     >
                       {goveeLabelSaving ? 'Saving…' : 'Save labels'}
                     </button>

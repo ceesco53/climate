@@ -29,6 +29,14 @@ CREDENTIAL_KEYS = [
     "govee_device_labels",    # JSON: {"device_id": "location label"}
     "govee_selected_devices", # JSON: ["device_id", ...]
     "discord_webhook_url",
+    "kestrel_webhook_url",
+]
+
+# Written by the app itself; not settable through the API or listed in status().
+INTERNAL_KEYS = [
+    "google_token_expires_at",       # ISO time, or "never"
+    "google_token_expiry_reported",  # "1" when Google gave the lifetime, unset when assumed
+    "google_token_expiry_alerted",   # "1" once the warning for this token was delivered
 ]
 
 
@@ -53,14 +61,14 @@ async def get(key: str, default: str = "") -> str:
 
 
 async def set(key: str, value: str) -> None:
-    if key not in CREDENTIAL_KEYS:
+    if key not in CREDENTIAL_KEYS and key not in INTERNAL_KEYS:
         raise ValueError(f"Unknown config key: {key!r}")
     await _db_set(key, value)
     _cache.pop(key, None)
 
 
 async def delete(key: str) -> None:
-    if key not in CREDENTIAL_KEYS:
+    if key not in CREDENTIAL_KEYS and key not in INTERNAL_KEYS:
         raise ValueError(f"Unknown config key: {key!r}")
     await _db_delete(key)
     _cache.pop(key, None)

@@ -7,6 +7,38 @@ import {
 } from 'recharts'
 import { fetchGoveeHistory } from '../api'
 import type { GoveeReading, RangeHours } from '../types'
+import { SensorGauge } from './SensorGauge'
+import type { Zone } from './SensorGauge'
+
+const TEMP_ZONES: Zone[] = [
+  { upTo: 64, color: '#38bdf8', label: 'Cool' },
+  { upTo: 77, color: '#34d399', label: 'Comfortable' },
+  { upTo: 100, color: '#fb923c', label: 'Warm' },
+]
+const HUMIDITY_ZONES: Zone[] = [
+  { upTo: 30, color: '#fbbf24', label: 'Dry' },
+  { upTo: 60, color: '#34d399', label: 'Comfortable' },
+  { upTo: 100, color: '#818cf8', label: 'Humid' },
+]
+
+function extent(values: (number | null)[]): [number, number] | null {
+  const known = values.filter((v): v is number => v != null)
+  return known.length ? [Math.min(...known), Math.max(...known)] : null
+}
+
+function Battery({ percent }: { percent: number }) {
+  const low = percent <= 20
+  return (
+    <span className={clsx('flex items-center gap-1.5 text-xs', low ? 'text-red-300' : 'text-slate-400')}>
+      <svg viewBox="0 0 26 14" className="w-6 h-3.5" aria-hidden="true">
+        <rect x="1" y="1" width="21" height="12" rx="3" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        <rect x="23.5" y="4.5" width="2" height="5" rx="1" fill="currentColor" />
+        <rect x="3.5" y="3.5" width={(16 * Math.min(100, Math.max(0, percent))) / 100} height="7" rx="1.5" fill={low ? '#f87171' : '#34d399'} />
+      </svg>
+      <span className="sr-only">Battery </span>{percent}%
+    </span>
+  )
+}
 
 const RANGES: { label: string; hours: RangeHours }[] = [
   { label: '1H', hours: 1 },
@@ -15,11 +47,6 @@ const RANGES: { label: string; hours: RangeHours }[] = [
   { label: '7D', hours: 168 },
   { label: '30D', hours: 720 },
 ]
-
-function toF(c: number | null): string {
-  if (c == null) return '—'
-  return `${((c * 9) / 5 + 32).toFixed(1)}°F`
-}
 
 function tickFmt(rangeHours: RangeHours) {
   return (ts: string) => {
@@ -82,12 +109,17 @@ export function GoveePanel({ current }: Props) {
 
   const fmt = tickFmt(rangeHours)
   const isOnline = current.online === 1
+  const tempNow = current.temperature_c != null ? (current.temperature_c * 9) / 5 + 32 : null
+  const humidityNow = current.humidity != null ? Math.round(current.humidity) : null
+  // Include the current reading, which can be newer than the loaded history.
+  const tempRange = extent([...chartData.map((d) => d.temp), tempNow])
+  const humidityRange = extent([...chartData.map((d) => d.humidity), humidityNow])
   const allTemps = chartData.flatMap(d => d.temp != null ? [d.temp] : [])
   const tempMin = allTemps.length ? Math.min(...allTemps) - 2 : 60
   const tempMax = allTemps.length ? Math.max(...allTemps) + 2 : 80
 
   return (
-    <div className="bg-surface-card border border-surface-border rounded-xl p-5 flex flex-col gap-5">
+    <div className="bg-surface-card border border-surface-border rounded-xl p-4 sm:p-5 flex flex-col gap-5 min-w-0">
       {/* Header */}
       <div className="flex items-start justify-between">
         <div>
@@ -101,26 +133,31 @@ export function GoveePanel({ current }: Props) {
           )}>
             {isOnline ? 'Online' : 'Offline'}
           </span>
-          {current.battery != null && (
-            <span className="px-2 py-0.5 rounded text-xs bg-slate-700/60 text-slate-400">
-              {current.battery}%
-            </span>
-          )}
+          {current.battery != null && <Battery percent={current.battery} />}
         </div>
       </div>
 
       {/* Current readings */}
-      <div className="grid grid-cols-2 gap-3">
-        <div className="bg-surface rounded-lg p-3 text-center">
-          <p className="text-3xl font-bold text-slate-100 tracking-tight">{toF(current.temperature_c)}</p>
-          <p className="text-xs text-slate-500 mt-1">Temperature</p>
+      <div>
+        <div className="grid grid-cols-2 gap-2">
+          <SensorGauge
+            name="Temp" value={tempNow} text={tempNow != null ? `${tempNow.toFixed(1)}°` : '—'}
+            min={40} max={100} unit="°" zones={TEMP_ZONES} range={tempRange} muted={!isOnline}
+          />
+          <SensorGauge
+            name="Humidity" value={humidityNow} text={humidityNow != null ? `${humidityNow}%` : '—'}
+            min={0} max={100} unit="%" zones={HUMIDITY_ZONES} range={humidityRange} muted={!isOnline}
+          />
         </div>
-        <div className="bg-surface rounded-lg p-3 text-center">
-          <p className="text-3xl font-bold text-indigo-400 tracking-tight">
-            {current.humidity != null ? `${Math.round(current.humidity)}%` : '—'}
+        <div className="grid grid-cols-2 gap-2 text-center text-xs text-slate-400 mt-1">
+          <p>{tempRange && `Low ${tempRange[0].toFixed(1)}° · High ${tempRange[1].toFixed(1)}°`}</p>
+          <p>{humidityRange && `Low ${humidityRange[0]}% · High ${humidityRange[1]}%`}</p>
+        </div>
+        {!isOnline && (
+          <p className="text-center text-sm text-amber-300 mt-2">
+            Offline. Last checked {format(parseISO(current.timestamp), 'MMM d, h:mm a')}.
           </p>
-          <p className="text-xs text-slate-500 mt-1">Humidity</p>
-        </div>
+        )}
       </div>
 
       {/* Range selector */}
@@ -130,7 +167,7 @@ export function GoveePanel({ current }: Props) {
             key={r.hours}
             onClick={() => setRangeHours(r.hours)}
             className={clsx(
-              'flex-1 py-1 text-xs rounded font-medium transition-colors',
+              'flex-1 min-h-[44px] sm:min-h-[32px] text-xs rounded font-medium transition-colors',
               rangeHours === r.hours
                 ? 'bg-indigo-600 text-white'
                 : 'bg-surface text-slate-400 hover:bg-surface-border hover:text-slate-200'

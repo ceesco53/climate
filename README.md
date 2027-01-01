@@ -109,6 +109,20 @@ Click **Save credentials**.
 
 Click **Connect Google Nest →** in the Settings panel. You will be redirected to Google's consent screen. Sign in with the account that owns the thermostats and click **Allow**. The app stores the refresh token in SQLite automatically and redirects back to the dashboard.
 
+### Settings password
+
+Saving settings and signing in to Nest need a password: user `admin`. Readings and thermostat controls don't. Read the password:
+
+```bash
+kubectl -n climate get secret climate-settings-login -o jsonpath='{.data.password}' | base64 -d
+```
+
+To set it up on a new cluster, or to change it (delete the secret first), then restart the app:
+
+```bash
+python3 -c "import secrets; print('password=' + secrets.token_urlsafe(15))" | kubectl -n climate create secret generic climate-settings-login --from-env-file=/dev/stdin
+```
+
 ### 5. Assign thermostat labels
 
 Back in Settings (⚙ icon, top-right), scroll to **Thermostat Labels**. Select which thermostat is Upstairs and which is Downstairs from the dropdowns and click **Save labels**.

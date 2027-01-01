@@ -1,13 +1,15 @@
 import asyncio
 import logging
 import os
+import secrets
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.responses import RedirectResponse
+from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -111,6 +113,29 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Climate Dashboard", lifespan=lifespan)
 
 
+# ── Settings password ─────────────────────────────────────────────────────────
+# Settings and the Nest sign-in need a password (user "admin"). Readings and thermostat controls stay open
+# to everyone at home. The browser asks for it, and remembers it until it is closed.
+
+_basic = HTTPBasic(auto_error=False)
+
+
+def settings_login(given: HTTPBasicCredentials | None = Depends(_basic)) -> None:
+    password = os.getenv("SETTINGS_PASSWORD", "")
+    if not password:
+        raise HTTPException(status_code=503, detail="Settings are locked: no settings password has been set up.")
+    user_ok = secrets.compare_digest((given.username if given else "").encode(), b"admin")
+    password_ok = secrets.compare_digest((given.password if given else "").encode(), password.encode())
+    if not (user_ok and password_ok):
+        raise HTTPException(
+            status_code=401, detail="This needs the settings password.",
+            headers={"WWW-Authenticate": 'Basic realm="Climate settings", charset="UTF-8"'},
+        )
+
+
+SettingsLogin = [Depends(settings_login)]
+
+
 # ── Health ────────────────────────────────────────────────────────────────────
 
 @app.get("/api/health")
@@ -140,7 +165,7 @@ async def config_status():
     return await cfg.status()
 
 
-@app.post("/api/config")
+@app.post("/api/config", dependencies=SettingsLogin)
 async def save_config(payload: ConfigPayload):
     """Persist credential values to the SQLite config store."""
     updates = payload.model_dump(exclude_none=True)
@@ -152,7 +177,7 @@ async def save_config(payload: ConfigPayload):
     return {"ok": True, "saved": list(updates.keys())}
 
 
-@app.post("/api/notifications/test")
+@app.post("/api/notifications/test", dependencies=SettingsLogin)
 async def test_notification():
     if not await notify("Climate: test notification", "Google Nest sign-in warnings will arrive here."):
         raise HTTPException(status_code=502, detail="The test was not accepted. Check the webhook URL.")
@@ -161,14 +186,14 @@ async def test_notification():
 
 # ── OAuth ─────────────────────────────────────────────────────────────────────
 
-@app.get("/api/auth/start")
+@app.get("/api/auth/start", dependencies=SettingsLogin)
 async def auth_start():
     if not await credentials_configured():
         raise HTTPException(status_code=400, detail="Credentials not configured. Save them via the dashboard first.")
     return RedirectResponse(url=await get_auth_url())
 
 
-@app.get("/api/auth/callback")
+@app.get("/api/auth/callback", dependencies=SettingsLogin)
 async def auth_callback(code: str = Query(...)):
     try:
         await exchange_code(code)

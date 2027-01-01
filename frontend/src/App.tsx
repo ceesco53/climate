@@ -314,6 +314,11 @@ export default function App() {
             </div>
           )}
         </div>
+
+        <footer className="mt-10 flex justify-center gap-6 text-sm text-slate-400">
+          <a href="/privacy/" className="py-2 hover:text-slate-200">Privacy Policy</a>
+          <a href="/terms/" className="py-2 hover:text-slate-200">Terms of Service</a>
+        </footer>
       </div>
 
       {settingsOpen && (

@@ -119,6 +119,8 @@ While the Google OAuth consent screen is in **Testing**, Google expires the sign
 
 To avoid the weekly expiry, open **Google Auth Platform → Audience** in Google Cloud Console, click **Publish app**, then use **Re-authorize Google Nest** in Climate's Settings. Settings stops showing an expiry date once Google no longer sets one.
 
+If Google asks for policy links on the **Branding** page, use `https://climate.ingress.realmclick.com/privacy/` and `https://climate.ingress.realmclick.com/terms/`. The pages are in `frontend/public/`.
+
 1. In Kestrel, open **Webhooks**, add one that targets **RemindMe**, and copy its URL (it is shown once).
 2. In Climate, open **Settings → Notifications**, paste it, click **Save webhook**, then **Send test**.
 3. To have Kestrel pass these on to Discord, switch on **Webhooks** in Kestrel's notification settings.
